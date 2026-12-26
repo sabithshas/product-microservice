@@ -137,7 +137,7 @@ const PORT = 3000;
 
 if (require.main === module) {
   app.listen(PORT, () => {
-    console.log(`Product service running on port ${PORT}`);
+    console.log(`Product service running  on port ${PORT}`);
   });
 }
 module.exports = app;
