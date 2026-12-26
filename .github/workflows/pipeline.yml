@@ -1,0 +1,160 @@
+
+name: Product Microservice CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: retail-inventory-service
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+
+  # 1. BUILD
+  build:
+    name: Build Application and Docker Image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Docker image
+        run: docker build -t $IMAGE_NAME:$IMAGE_TAG .
+
+      - name: Save Docker image
+        run: docker save $IMAGE_NAME:$IMAGE_TAG -o product-image.tar
+
+      - name: Upload Docker image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-microservice-image
+          path: product-image.tar
+          retention-days: 5
+
+  # 2. TEST
+  test:
+    name: Run Automated Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Jest tests
+        run: npm test
+
+  # 3. SECURITY VALIDATION
+  security:
+    name: Security Vulnerability Scan
+    runs-on: ubuntu-latest
+    needs: [build, test]
+
+    steps:
+      - name: Download Docker image
+        uses: actions/download-artifact@v4
+        with:
+          name: product-microservice-image
+
+      - name: Load Docker image
+        run: docker load -i product-image.tar
+
+      - name: Scan image using Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: retail-inventory-service:${{ github.sha }}
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+
+  # 4. ARTIFACT CREATION
+  artifact:
+    name: Create Verified Release Artifact
+    runs-on: ubuntu-latest
+    needs: security
+
+    steps:
+      - name: Download Docker image
+        uses: actions/download-artifact@v4
+        with:
+          name: product-microservice-image
+
+      - name: Upload verified release
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-product-release
+          path: product-image.tar
+          retention-days: 30
+
+  # 5. DEVELOPMENT PROMOTION
+  development:
+    name: Development Promotion
+    runs-on: ubuntu-latest
+    needs: artifact
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: development
+
+    steps:
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-product-release
+
+      - name: Development promotion
+        run: echo "Verified image ready for development deployment"
+
+  # 6. STAGING PROMOTION
+  staging:
+    name: Staging Promotion
+    runs-on: ubuntu-latest
+    needs: development
+    environment: staging
+
+    steps:
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-product-release
+
+      - name: Staging promotion
+        run: echo "Verified image approved for staging promotion"
+
+  # 7. PRODUCTION PROMOTION
+  production:
+    name: Production Promotion
+    runs-on: ubuntu-latest
+    needs: staging
+    environment: production
+
+    steps:
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-product-release
+
+      - name: Production promotion
+        run: echo "Verified image approved for production promotion"
